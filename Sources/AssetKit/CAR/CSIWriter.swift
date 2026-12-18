@@ -34,13 +34,27 @@ enum CSIWriter {
             .bitmapFlag,
             .bytesPerRow(width: body.width, bytesPerPixel: body.pixelFormat.bytesPerPixel),
         ])
-        let payload = MLECBody.encode(
-            width: body.width,
-            height: body.height,
-            bytesPerPixel: body.pixelFormat.bytesPerPixel,
-            opaque: body.isOpaque,
-            pixels: body.pixelsBGRA
-        )
+        // Image set bitmaps in 8-bit BGRA or GA8 take actool's dmp2 body unless
+        // ASSETKIT_DMP2=0; app icons keep the KCBC body, as in actool's output.
+        // Under 5 pixels wide a mode 2 row is shorter than the 16-byte padding,
+        // so a band's row count is not clear from its size: keep the KCBC body.
+        let dmp2 = DMP2Body.enabled && body.kind == .image && (5...0xFFFF).contains(body.width)
+            && body.height > 0 && (body.pixelFormat == .bgra8 || body.pixelFormat == .gray8)
+        let payload = dmp2
+            ? DMP2Body.encode(
+                width: body.width,
+                height: body.height,
+                gray: body.pixelFormat == .gray8,
+                opaque: body.isOpaque,
+                pixels: body.pixelsBGRA
+            )
+            : MLECBody.encode(
+                width: body.width,
+                height: body.height,
+                bytesPerPixel: body.pixelFormat.bytesPerPixel,
+                opaque: body.isOpaque,
+                pixels: body.pixelsBGRA
+            )
 
         // Native-bitmap category bit (0x10): set for `.image`, cleared for
         // `.appIcon`.
