@@ -86,6 +86,20 @@ struct CARReader {
         }
     }
 
+    /// CSI dimensions and MLEC layout for each rendition of the named asset.
+    func csiHeaders(named asset: String) throws -> [(width: UInt32, height: UInt32, mlecLayout: UInt32?)] {
+        let format = try keyFormat
+        guard let identifier = try facets[asset]?[17],
+              let at = format.firstIndex(of: 17) else { return [] }
+        return try tree("RENDITIONS")
+            .filter { key, _ in le16(key, 2 * at) == identifier }
+            .map { _, csi in
+                let body = 184 + Int(le32(csi, 168))
+                let isBitmap = csi[body...].starts(with: "MLEC".utf8)
+                return (le32(csi, 12), le32(csi, 16), isBitmap ? le32(csi, body + 8) : nil)
+            }
+    }
+
     /// Facet name -> BITMAPKEYS descriptor words.
     var bitmapKeys: [String: [UInt32]] {
         get throws {

@@ -182,6 +182,7 @@ public struct XCAssetCompiler: Sendable {
         renditions.append(contentsOf: SymbolRenderer.renditions(for: preparedSymbols))
 
         var appIconBundle: AppIconBundle?
+        var compiledBrandAssets = false
         if let iconComposer {
             // Icon Composer .icon source: the layered rendition set plus the
             // loose home-screen PNGs and partial plist.
@@ -190,6 +191,21 @@ public struct XCAssetCompiler: Sendable {
             let compiled = try IconComposerCompiler.compile(input: iconComposer)
             renditions.append(contentsOf: compiled.renditions)
             appIconBundle = compiled.appIconBundle
+        } else if platform == "appletvos" || platform == "appletvsimulator",
+                  let brand = loaded.brandAssets(named: appIconName) {
+            // tvOS .brandassets: layered app icon stacks plus Top Shelf images.
+            // Resolved before the implicit .appiconset fallback so a lone iOS
+            // appiconset in a multi-platform catalog never shadows tvOS brandassets.
+            let compiled = try BrandAssetsCompiler.compile(
+                brand, svgRasterizer: svgRasterizer, pdfRasterizer: pdfRasterizer, heicDecoder: heicDecoder)
+            renditions.append(contentsOf: compiled.renditions)
+            compiledBrandAssets = true
+            // primaryIconName is the --app-icon (brandassets) name, which
+            // callers match; the plist carries the stack name.
+            appIconBundle = AppIconBundle(
+                primaryIconName: brand.name,
+                infoPlistAdditions: compiled.infoPlistAdditions,
+                looseFiles: [])
         } else if let appIcon = loaded.appIcon(named: appIconName) {
             let plist = try AppIconPlistEmitter.emit(appIcon)
             renditions.append(contentsOf: try ImageRenderer.appIconRenditions(for: appIcon, files: plist.iconFiles))
@@ -229,7 +245,9 @@ public struct XCAssetCompiler: Sendable {
         // primary (CatalogLoader.appIcon(named:)); it is not also its own
         // alternate (that wrote its renditions twice, with identical keys).
         let primaryName = iconComposer == nil ? loaded.appIcon(named: appIconName)?.name : appIconName
-        let alternateAppIcons = loaded.alternateAppIcons(primary: appIconName).filter { $0.name != primaryName }
+        let alternateAppIcons = compiledBrandAssets
+            ? []
+            : loaded.alternateAppIcons(primary: appIconName).filter { $0.name != primaryName }
         var alternates = alternateAppIcons.map(\.name)
         // Each alternate .appiconset renders its own renditions into the car.
         // Apple's partial plist doesn't carry CFBundleIconFiles for them
