@@ -179,6 +179,52 @@ struct ImageStackTests {
               0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9])
     }
 
+    @Test("Gray layers retain alpha in flattened images and produce radiosity")
+    func grayLayer() throws {
+        let root = try stackCatalog(front: ("gray.png", png(width: 2, height: 2, rgba: (255, 255, 255, 128))))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let brand = root.appendingPathComponent("Icon.brandassets")
+        let output = try BrandAssetsCompiler.compile(
+            LoadedBrandAssets(name: "Icon", directory: brand), svgRasterizer: RsvgConvertRasterizer(),
+            pdfRasterizer: PdftoCairoRasterizer(), heicDecoder: HeifConvertDecoder())
+        let bodies = output.renditions.compactMap { rendition -> BitmapBody? in
+            guard case .bitmap(let body) = rendition.body else { return nil }
+            return body
+        }
+        #expect(bodies.contains { $0.pixelFormat == .gray8 })
+        let flat = try #require(bodies.first { $0.kind == .flattenedImage })
+        // Half-transparent white centered over opaque blue, in BGRA order.
+        let center = (120 * 400 + 200) * 4
+        #expect(Array(flat.pixelsBGRA[center..<(center + 4)]) == [255, 128, 128, 255])
+        #expect(bodies.contains { $0.kind == .radiosityImage })
+    }
+
+    @Test("Home and marketing stacks share the smallest stack's primary name")
+    func twoStacks() throws {
+        let root = try stackCatalog(front: nil)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let brand = root.appendingPathComponent("Icon.brandassets")
+        try write("""
+        {"assets":[
+          {"filename":"Store.imagestack","idiom":"tv","role":"primary-app-icon","size":"800x480"},
+          {"filename":"App Icon.imagestack","idiom":"tv","role":"primary-app-icon","size":"400x240"}],
+          "info":{"author":"xcode","version":1}}
+        """, to: brand)
+        let store = brand.appendingPathComponent("Store.imagestack")
+        try FileManager.default.copyItem(at: brand.appendingPathComponent("App Icon.imagestack"), to: store)
+        try png(width: 800, height: 480, rgba: (0, 255, 0, 255))
+            .write(to: store.appendingPathComponent("Back.imagestacklayer/Content.imageset/b.png"))
+        let output = try BrandAssetsCompiler.compile(
+            LoadedBrandAssets(name: "Icon", directory: brand), svgRasterizer: RsvgConvertRasterizer(),
+            pdfRasterizer: PdftoCairoRasterizer(), heicDecoder: HeifConvertDecoder())
+        let stacks = output.renditions.filter { if case .imageStack = $0.body { return true } else { return false } }
+        #expect(stacks.map(\.name) == ["App Icon", "App Icon"])
+        #expect(stacks.map(\.idiom) == [.universal, .marketing])
+        let images = output.renditions.filter { $0.name == "App Icon" && $0.scale == .x1 }
+        #expect(images.filter { $0.idiom == .tv }.count == 2)
+        #expect(images.filter { $0.idiom == .marketing }.count == 3)
+    }
+
     @Test("A dark-only layer stays keyed separately and cannot supply default derivatives")
     func darkOnlyLayer() async throws {
         let root = try stackCatalog(front: ("dark.png", png(width: 2, height: 2, rgba: (0, 0, 0, 255))))

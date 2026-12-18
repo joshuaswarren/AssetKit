@@ -79,9 +79,6 @@ enum BrandAssetsCompiler {
                     LoadedImageSet(name: name, directory: setDirectory, contents: setContents))
                 renditions.append(contentsOf: layerRenditions)
 
-                // Derive pixel dimensions for every rendered/preserved default variant
-                // independently of PNG flattening eligibility (so JPEG/HEIC layers keep
-                // their true point frames).
                 // Collect default-appearance/sRGB bitmaps directly from rendered
                 // layer renditions (covers PNG, HEIC, SVG, and PDF) and track
                 // default vs fallback dimensions separately so a dark or P3-only
@@ -98,9 +95,10 @@ enum BrandAssetsCompiler {
                     switch rendition.body {
                     case .bitmap(let body):
                         dims = (Int(body.width), Int(body.height))
-                        if isDefault, body.pixelFormat == .bgra8, body.width > 0, body.height > 0, bitmaps[factor] == nil {
+                        if isDefault, body.width > 0, body.height > 0, bitmaps[factor] == nil,
+                           let pixels = layerPixels(body) {
                             bitmaps[factor] = DecodedLayer(
-                                width: Int(body.width), height: Int(body.height), pixels: body.pixelsBGRA)
+                                width: Int(body.width), height: Int(body.height), pixels: pixels)
                         }
                     case .preservedSource(let body):
                         switch body.format {
@@ -247,6 +245,28 @@ enum BrandAssetsCompiler {
         var height: Int
         /// Premultiplied BGRA.
         var pixels: [UInt8]
+    }
+
+    private static func layerPixels(_ body: BitmapBody) -> [UInt8]? {
+        let source = body.pixelsBGRA
+        switch body.pixelFormat {
+        case .bgra8:
+            return source
+        case .gray8:
+            // Gray is already premultiplied. Replicate it without applying alpha again.
+            var pixels = [UInt8]()
+            pixels.reserveCapacity(source.count * 2)
+            for i in stride(from: 0, to: source.count, by: 2) {
+                let gray = source[i]
+                pixels.append(gray)
+                pixels.append(gray)
+                pixels.append(gray)
+                pixels.append(source[i + 1])
+            }
+            return pixels
+        case .gray16, .argb16:
+            return nil
+        }
     }
 
     private static func stem(_ filename: String) -> String {
