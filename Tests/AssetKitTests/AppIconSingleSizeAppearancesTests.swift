@@ -37,6 +37,7 @@ struct AppIconSingleSizeAppearancesTests {
     /// and pixel formats do not depend on pixel size. 1x1 suffices.
     private func appIcon(
         rgba: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF],
+        sixteenBit: Bool = true,
         images: [(filename: String, idiom: String, appearance: String?)]
     ) throws -> [Rendition] {
         let tmp = FileManager.default.temporaryDirectory
@@ -55,7 +56,7 @@ struct AppIconSingleSizeAppearancesTests {
         let json = "{\"images\":[\(entries.joined(separator: ","))],\"info\":{\"author\":\"xcode\",\"version\":1}}"
         try Data(json.utf8).write(to: dir.appendingPathComponent("Contents.json"))
         for image in images {
-            try Self.onePixelPNG(rgba: rgba).write(to: dir.appendingPathComponent(image.filename))
+            try Self.onePixelPNG(rgba: rgba, sixteenBit: sixteenBit).write(to: dir.appendingPathComponent(image.filename))
         }
         let contents = try JSONDecoder().decode(
             AppIconContents.self,
@@ -67,7 +68,9 @@ struct AppIconSingleSizeAppearancesTests {
     }
 
     /// 1x1 RGBA PNG (default opaque white), stored-deflate (dependency-free).
-    private static func onePixelPNG(rgba: [UInt8]) -> Data {
+    /// 16-bit by default, like the NNW oracle's tinted source; each 8-bit
+    /// sample is widened by 257.
+    private static func onePixelPNG(rgba: [UInt8], sixteenBit: Bool = true) -> Data {
         func be32(_ value: UInt32) -> [UInt8] {
             withUnsafeBytes(of: value.bigEndian) { Array($0) }
         }
@@ -89,10 +92,10 @@ struct AppIconSingleSizeAppearancesTests {
             }
             return (b << 16) | a
         }
-        let ihdr: [UInt8] = [0, 0, 0, 0x0D] + Array("IHDR".utf8)
-            + [0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]
-            + be32(crc32(Data(Array("IHDR".utf8)) + Data([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0])))
-        let raw: [UInt8] = [0] + rgba
+        let header: [UInt8] = [0, 0, 0, 1, 0, 0, 0, 1, sixteenBit ? 16 : 8, 6, 0, 0, 0]
+        let ihdr: [UInt8] = [0, 0, 0, 0x0D] + Array("IHDR".utf8) + header
+            + be32(crc32(Data(Array("IHDR".utf8)) + Data(header)))
+        let raw: [UInt8] = [0] + (sixteenBit ? rgba.flatMap { [$0, $0] } : rgba)
         var deflate: [UInt8] = [0x01, UInt8(raw.count), 0, UInt8(~raw.count & 0xFF), 0xFF]
         deflate.append(contentsOf: raw)
         var zlib: [UInt8] = [0x78, 0x01]
@@ -323,6 +326,19 @@ struct AppIconSingleSizeAppearancesTests {
         for r in gray {
             if case .bitmap(let b) = r.body { #expect(!b.isOpaque) }
         }
+    }
+
+    @Test("An 8-bit tinted source compiles to GA8 alone")
+    func tintedEightBitSource() throws {
+        // Xcode 27.2 on an 8-bit RGB tinted icon writes the 'GA8 ' rendition
+        // only; the GA16 one comes from 16-bit sources (NNW oracle).
+        let renditions = try appIcon(sixteenBit: false, images: [
+            ("Tint Icon.png", "iphone", "tinted"),
+        ])
+        let formats = renditions.compactMap { r -> BitmapBody.PixelFormat? in
+            if case .bitmap(let b) = r.body { return b.pixelFormat } else { return nil }
+        }
+        #expect(formats == [.gray8])
     }
 
     @Test("Tinted gray conversion: Rec. 709 luma and half-float 16-bit payload")

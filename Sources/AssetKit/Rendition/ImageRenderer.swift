@@ -105,7 +105,7 @@ enum ImageRenderer {
         // iPhone/iPad keep their per-idiom keys (iOS oracles).
         let keyIdiom = { (idiom: Idiom) in idiom == .mac ? .universal : idiom }
         // Decode each source once, keeping its IconFile for index assignment.
-        var decoded: [(file: IconFile, rendition: Rendition)] = []
+        var decoded: [(file: IconFile, rendition: Rendition, sixteenBit: Bool)] = []
         for file in files {
             let filename = file.sourceURL.lastPathComponent
             guard SourceFormat.detect(filename: filename) == .png else {
@@ -134,8 +134,10 @@ enum ImageRenderer {
                 filename: filename,
                 kind: .appIcon
             )
+            // IHDR is the first chunk: its bit depth sits at byte 24.
+            let sixteenBit = bytes.count > 24 && bytes[bytes.startIndex + 24] == 16
             for rendition in try PNGSource.renditions(bytes: bytes, context: ctx) {
-                decoded.append((file, rendition))
+                decoded.append((file, rendition, sixteenBit))
             }
         }
 
@@ -162,7 +164,7 @@ enum ImageRenderer {
         // (idiom, subtype) -> point size -> icon index. One MultiSized
         // rendition is emitted per group, mirroring the reference output.
         var groups: [MultiSizedGroup: [UInt32: UInt32]] = [:]
-        for (file, rendition) in decoded {
+        for (file, rendition, sixteenBit) in decoded {
             var icon = rendition
             icon.iconIndex = iconIndexOfSize[file.pointSize]
             if file.appearance?.darkLuminosity == true {
@@ -174,16 +176,18 @@ enum ImageRenderer {
             if file.appearance?.tintedLuminosity == true {
                 // Tinted variant. A neutral source (R = G = B) becomes TWO
                 // renditions per idiom: 8-bit gray gamma 22 ('GA8 ', cs 2)
-                // and 16-bit extended gray ('GA16', cs 6, key display-gamut
-                // P3); the gray channel is the source's luma (NNW oracle: its
-                // GA16 pixels equal src16/65535 as half floats). actool
+                // and, for a 16-bit source only, 16-bit extended gray ('GA16',
+                // cs 6, key display-gamut P3); the gray channel is the source's
+                // luma (NNW oracle, a 16-bit source: its GA16 pixels equal
+                // src16/65535 as half floats). An 8-bit source gets the GA8
+                // rendition alone (Xcode 27.2 on an 8-bit RGB tinted icon). actool
                 // dithers the 8-bit encoding; we round instead (at most 1/255
                 // on near-black pixels). A colored source stays in color like
                 // the base variant: ARGB, plus ARGB-16 under the P3 rule
                 // (IceCubes Icon.appiconset oracle).
                 if case .bitmap(let body) = icon.body, body.pixelFormat == .bgra8,
                    PNGSource.grayAlpha(premultipliedBGRA: body.pixelsBGRA) != nil {
-                    out.append(contentsOf: tintedRenditions(from: icon))
+                    out.append(contentsOf: tintedRenditions(from: icon, sixteenBit: sixteenBit))
                 } else {
                     out.append(icon)
                 }
@@ -234,10 +238,10 @@ enum ImageRenderer {
         var subtype: UInt16
     }
 
-    /// Builds the two tinted-icon renditions (8-bit and 16-bit gray) from a
-    /// decoded ARGB icon rendition. The gray channel is Rec. 709 luma of the
+    /// Builds the tinted-icon renditions (8-bit gray, plus 16-bit gray for a
+    /// 16-bit source) from a decoded ARGB icon rendition. The gray channel is Rec. 709 luma of the
     /// 8-bit source values; the alpha channel passes through.
-    private static func tintedRenditions(from base: Rendition) -> [Rendition] {
+    private static func tintedRenditions(from base: Rendition, sixteenBit: Bool) -> [Rendition] {
         guard case .bitmap(var body) = base.body else { return [] }
         let pixelCount = Int(body.width) * Int(body.height)
         precondition(body.pixelsBGRA.count == pixelCount * 4)
@@ -299,7 +303,7 @@ enum ImageRenderer {
             iconIndex: base.iconIndex,
             body: .bitmap(body16)
         )
-        return [gray8Rendition, gray16Rendition]
+        return sixteenBit ? [gray8Rendition, gray16Rendition] : [gray8Rendition]
     }
 
     /// IEEE 754 half-precision bit pattern for a value in [0, 1]. Gray and
