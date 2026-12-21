@@ -60,7 +60,8 @@ public enum PNGSource {
         )]
         // Display P3 sources get a second, wide-gamut rendition beside the
         // 8-bit one. Neutral tinted entries are excepted: they become the
-        // GA8/GA16 pair through ImageRenderer.tintedRenditions.
+        // GA8 (and, from 16-bit sources, GA16) renditions through
+        // ImageRenderer.tintedRenditions.
         if let wide = decoded.extendedRGBA16, !tinted || colorless == nil {
             out.append(Rendition(
                 name: context.assetName,
