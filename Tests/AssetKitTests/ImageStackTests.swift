@@ -136,7 +136,7 @@ struct ImageStackTests {
         let keys = try car.renditionKeys
         #expect(keys.count == 6)
         for name in ["App Icon/Back/Content", "App Icon/Front/Content", "Shelf"] {
-            #expect(try car.csiHeaders(named: name).compactMap(\.mlecLayout) == [4])
+            #expect(try car.csiHeaders(named: name).compactMap(\.mlecLayout) == [11])
         }
         #expect(try car.csiHeaders(named: "App Icon").compactMap(\.mlecLayout) == [4, 4])
         // Stack (universal, part 181), flattened (208) and radiosity (209)
