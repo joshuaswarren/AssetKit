@@ -151,8 +151,9 @@ struct BitmapBody: Sendable {
     var kind: Kind
     /// Pixel encoding of the CSI record and its MLEC payload. Tinted icon
     /// variants are stored as gray+alpha: actool writes one 8-bit
-    /// gray-gamma-22 rendition and one 16-bit extended-gray (P3) rendition
-    /// per idiom (NNW oracle CSI: pixfmt 'GA8 ' cs=2, 'GA16' cs=6).
+    /// gray-gamma-22 rendition per idiom, and one 16-bit extended-gray (P3)
+    /// rendition for a 16-bit source (NNW oracle CSI: pixfmt 'GA8 ' cs=2,
+    /// 'GA16' cs=6).
     enum PixelFormat: Sendable {
         /// 'ARGB', colorSpaceID as carried (sRGB = 1), 4 bytes/pixel.
         case bgra8
